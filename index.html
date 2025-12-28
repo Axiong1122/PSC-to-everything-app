@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Medium Reminder App</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/parse/4.1.0/parse.min.js"></script>
+  <style>
+    body { font-family: Arial; padding: 20px; }
+    input, button, select { margin: 10px 0; display: block; }
+    .reminder { border: 1px solid #ccc; padding: 10px; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <h1>Set Medium Change Reminder</h1>
+  <p>Set any custom target time. Templates auto-fill other fields (override as needed).</p>
+  <select id="templateSelect" onchange="applyTemplate(this.value)">
+    <option value="">Select Template (optional)</option>
+  </select>
+  <input id="targetTime" placeholder="Custom target time (YYYY-MM-DD HH:MM) - required" />
+  <input id="advanceMinutes" type="number" placeholder="Advance minutes (e.g., 30)" />
+  <input id="intervalDays" type="number" placeholder="Repeat every X days (0 for one-off)" />
+  <input id="email" placeholder="Email for notifications - required" />
+  <button onclick="saveReminder()">Save Reminder</button>
+  
+  <h2>Create/Update Template</h2>
+  <input id="templateName" placeholder="Template Name (e.g., iPSC-CM)" />
+  <button onclick="saveTemplate()">Save Template</button>
+  
+  <h2>Upcoming Reminders</h2>
+  <div id="remindersList"></div>
+  
+  <h1>Upload Plate Image</h1>
+  <input type="file" id="imageUpload" />
+  <input id="plateName" placeholder="Plate Name/Batch" />
+  <input id="imagingDate" placeholder="Imaging Date (YYYY-MM-DD HH:MM)" />
+  <input id="category" placeholder="Category (e.g., iPSC-CM)" /> <!-- Changed to input for custom categories -->
+  <button onclick="uploadImage()">Upload</button>
+  
+  <h2>View Plates</h2>
+  <input id="searchQuery" placeholder="Search by category or name" oninput="loadPlates(this.value)" />
+  <div id="platesList"></div>
+  
+  <script>
+    // Initialize Parse
+    Parse.initialize('YOUR_APPLICATION_ID', 'YOUR_JAVASCRIPT_KEY'); // Replace with yours
+    Parse.serverURL = 'https://parseapi.back4app.com/';
+    
+    // Load templates
+    async function loadTemplates() {
+      const Template = Parse.Object.extend('Template');
+      const query = new Parse.Query(Template);
+      const results = await query.find();
+      let select = document.getElementById('templateSelect');
+      select.innerHTML = '<option value="">Select Template (optional)</option>';
+      results.forEach(tmpl => {
+        let option = document.createElement('option');
+        option.value = tmpl.id;
+        option.text = tmpl.get('name');
+        select.appendChild(option);
+      });
+    }
+    
+    // Apply template (auto-fill except target time)
+    async function applyTemplate(id) {
+      if (!id) return;
+      const Template = Parse.Object.extend('Template');
+      const query = new Parse.Query(Template);
+      const tmpl = await query.get(id);
+      document.getElementById('advanceMinutes').value = tmpl.get('advanceMinutes') || '';
+      document.getElementById('intervalDays').value = tmpl.get('intervalDays') || 0;
+      document.getElementById('email').value = tmpl.get('email') || '';
+      // Target time not filled - set custom
+    }
+    
+    // Load reminders
+    async function loadReminders() {
+      const Reminder = Parse.Object.extend('Reminder');
+      const query = new Parse.Query(Reminder);
+      query.equalTo('completed', false);
+      const results = await query.find();
+      let list = document.getElementById('remindersList');
+      list.innerHTML = '';
+      results.forEach(rem => {
+        let div = document.createElement('div');
+        div.className = 'reminder';
+        div.innerHTML = `Target: ${rem.get('targetTime')} (Advance: ${rem.get('advanceMinutes')} min, Repeat: ${rem.get('intervalDays') || 'One-off'})<br>
+          <button onclick="markCompleted('${rem.id}')">Mark Completed</button>`;
+        list.appendChild(div);
+      });
+    }
+    
+    async function saveReminder() {
+      const targetTime = document.getElementById('targetTime').value;
+      const advanceMinutes = parseInt(document.getElementById('advanceMinutes').value) || 0;
+      const intervalDays = parseInt(document.getElementById('intervalDays').value) || 0;
+      const email = document.getElementById('email').value;
+      if (!targetTime || !email) return alert('Set custom target time and email');
+      const Reminder = Parse.Object.extend('Reminder');
+      const rem = new Reminder();
+      rem.set('targetTime', targetTime);
+      rem.set('advanceMinutes', advanceMinutes);
+      rem.set('intervalDays', intervalDays);
+      rem.set('email', email);
+      rem.set('completed', false);
+      rem.set('sent', false);
+      await rem.save();
+      alert('Reminder saved');
+      loadReminders();
+    }
+    
+    async function saveTemplate() {
+      const name = document.getElementById('templateName').value;
+      const advanceMinutes = parseInt(document.getElementById('advanceMinutes').value) || 0;
+      const intervalDays = parseInt(document.getElementById('intervalDays').value) || 0;
+      const email = document.getElementById('email').value;
+      if (!name) return alert('Enter name');
+      const Template = Parse.Object.extend('Template');
+      const tmpl = new Template();
+      tmpl.set('name', name);
+      tmpl.set('advanceMinutes', advanceMinutes);
+      tmpl.set('intervalDays', intervalDays);
+      tmpl.set('email', email);
+      await tmpl.save();
+      alert('Template saved');
+      loadTemplates();
+    }
+    
+    async function markCompleted(id) {
+      const Reminder = Parse.Object.extend('Reminder');
+      const query = new Parse.Query(Reminder);
+      const rem = await query.get(id);
+      rem.set('completed', true);
+      const interval = rem.get('intervalDays');
+      if (interval > 0) {
+        const nextTime = new Date(new Date(rem.get('targetTime')).getTime() + interval * 86400000).toISOString().slice(0,16);
+        const nextRem = new Reminder();
+        nextRem.set('targetTime', nextTime);
+        nextRem.set('advanceMinutes', rem.get('advanceMinutes'));
+        nextRem.set('intervalDays', interval);
+        nextRem.set('email', rem.get('email'));
+        nextRem.set('completed', false);
+        nextRem.set('sent', false);
+        await nextRem.save();
+      }
+      await rem.save();
+      alert('Completed - reminders stopped for this');
+      loadReminders();
+    }
+    
+    // Upload image
+    async function uploadImage() {
+      const file = document.getElementById('imageUpload').files[0];
+      const plateName = document.getElementById('plateName').value;
+      const imagingDate = document.getElementById('imagingDate').value;
+      const category = document.getElementById('category').value;
+      if (!file || !plateName || !imagingDate || !category) return alert('Missing info');
+      const parseFile = new Parse.File(`${Date.now()}.jpg`, file);
+      await parseFile.save();
+      const Plate = Parse.Object.extend('Plate');
+      const plate = new Plate();
+      plate.set('fileURL', parseFile.url());
+      plate.set('name', plateName);
+      plate.set('date', imagingDate);
+      plate.set('category', category);
+      await plate.save();
+      alert('Uploaded');
+      loadPlates();
+    }
+    
+    // Load plates (grouped category > name, chronological, searchable)
+    async function loadPlates(search = '') {
+      const Plate = Parse.Object.extend('Plate');
+      const query = new Parse.Query(Plate);
+      const results = await query.find();
+      let categories = {};
+      results.forEach(item => {
+        const data = item.toJSON();
+        if (search && !data.category.toLowerCase().includes(search.toLowerCase()) && !data.name.toLowerCase().includes(search.toLowerCase())) return;
+        if (!categories[data.category]) categories[data.category] = {};
+        if (!categories[data.category][data.name]) categories[data.category][data.name] = [];
+        categories[data.category][data.name].push(data);
+      });
+      let list = document.getElementById('platesList');
+      list.innerHTML = '';
+      for (let cat in categories) {
+        let catDiv = document.createElement('div');
+        catDiv.innerHTML = `<h3>Category/Folder: ${cat}</h3>`;
+        for (let name in categories[cat]) {
+          categories[cat][name].sort((a, b) => new Date(a.date) - new Date(b.date));
+          let nameDiv = document.createElement('div');
+          nameDiv.innerHTML = `<h4>Batch: ${name} (Timeline Chart)</h4><ul>`;
+          categories[cat][name].forEach(item => {
+            nameDiv.innerHTML += `<li>${item.date}: <img src="${item.fileURL}" width="100" /></li>`;
+          });
+          nameDiv.innerHTML += '</ul>';
+          catDiv.appendChild(nameDiv);
+        }
+        list.appendChild(catDiv);
+      }
+    }
+    
+    window.onload = async () => { await loadTemplates(); await loadReminders(); await loadPlates(); };
+  </script>
+</body>
+</html>
